@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "flying-mcp"
+version = "0.6.0"
+description = "Fly your machine to any agent: MCP server for shell commands, background jobs, file reads/edits/search and Python code mode, over stdio or HTTP, on Windows, Linux and macOS."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Flying MCP contributors" }]
+keywords = ["mcp", "model-context-protocol", "agent", "code-mode", "llm"]
+dependencies = []
+
+[project.scripts]
+flying-mcp = "flying_mcp.server:main"
+flying-mcp-public = "flying_mcp.tunnel:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["flying_mcp"]
