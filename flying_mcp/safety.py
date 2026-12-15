@@ -120,7 +120,8 @@ def _inside(path, root):
 
 class Config:
     def __init__(self, roots=None, default_cwd=None, log_dir=None, audit_log=None,
-                 max_output=None, extra_deny=None, extra_write_dirs=None, allow_broad_root=False):
+                 max_output=None, extra_deny=None, extra_write_dirs=None, allow_broad_root=False,
+                 allow_read_anywhere=None):
         roots = roots or _split_env('FLYING_ROOTS') or _split_env('QSM_ROOTS')
         if not roots:
             raise SafetyError('no allowed roots: pass --root or set QSM_ROOTS')
@@ -146,6 +147,11 @@ class Config:
                 + _split_env('QSM_DENY_EXTRA', '\n'))
         self.deny = [re.compile(p, re.I) for p in pats]
         self.extra_write_dirs = [_real(d) for d in (extra_write_dirs or [])]
+        if allow_read_anywhere is None:
+            allow_read_anywhere = _env_any('FLYING_ALLOW_READ_ANYWHERE',
+                                           'QSM_ALLOW_READ_ANYWHERE').strip().lower() in \
+                ('1', 'true', 'yes', 'on')
+        self.allow_read_anywhere = bool(allow_read_anywhere)
         self._lock = threading.Lock()
         with internal():
             os.makedirs(self.log_dir, exist_ok=True)
@@ -169,6 +175,14 @@ class Config:
             roots = '; '.join(self.roots)
             raise SafetyError(f'write blocked: {p} is outside the allowed roots ({roots})')
         return p
+
+    def check_read(self, path, cwd=None, extra=()):
+        '''Resolve a read target, enforcing root containment unless explicitly disabled.'''
+        p = self.resolve(path, cwd)
+        if self.allow_read_anywhere or self.is_allowed(p, extra):
+            return p
+        roots = '; '.join(self.roots)
+        raise SafetyError(f'read blocked: {p} is outside the allowed roots ({roots})')
 
     def check_cwd(self, cwd=None):
         p = self.resolve(cwd) if cwd else self.default_cwd

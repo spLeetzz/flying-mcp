@@ -5,5 +5,5 @@ streamable HTTP (e.g. behind a tunnel) for remote agents. Standard
 library only, no dependencies.
 """
 
-__version__ = '0.6.0'
+__version__ = '0.7.0'
 VERSION = __version__

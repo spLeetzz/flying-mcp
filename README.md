@@ -51,7 +51,17 @@ Code mode runs Python helpers (`sh`, `read`, `write`, `str_replace`, `grep`, and
 
 ## Safety
 
-Flying MCP is a guardrail, not a sandbox. It blocks writes outside your roots and a list of dangerous commands, but shell access is still shell access. Anyone with your token or OAuth client secret can use it. Keep them secret, expose only the folders you mean to, and stop the tunnel when you are done.
+Reads and writes through the file tools stay inside the roots you pass. Use `--allow-read-anywhere` to lift the read check. Dangerous commands are denied, and server secrets are kept out of child process environments.
+
+Shell and code mode are powerful by design. For a connector you do not fully trust, use files-only mode (no shell, no code mode, file tools only):
+
+```bash
+flying-mcp-public --root ~/my-project --files-only
+```
+
+On Linux, `--sandbox-shell` runs shell commands under bubblewrap with only your roots writable and your home directory hidden.
+
+Anyone with your token or OAuth client secret can use the server. Keep them secret, expose only the folders you mean to, and stop the tunnel when you are done.
 
 ## License
 

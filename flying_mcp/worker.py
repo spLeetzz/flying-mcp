@@ -22,6 +22,7 @@ import os
 import socket
 import struct
 import sys
+import sysconfig
 import time
 import traceback
 
@@ -204,7 +205,7 @@ def _audited(fn, summary, func, **fields):
 
 
 def read(path, start_line=1, limit=None):
-    p = CFG.resolve(path, _CUR['cwd'])
+    p = CFG.check_read(path, _CUR['cwd'])
 
     def go():
         with safety.internal():
@@ -256,12 +257,12 @@ def patch(text, dry_run=False):
 
 
 def glob(pattern, root=None):
-    r = _cwd(root)
+    r = CFG.check_read(_cwd(root))
     return _audited('glob', pattern, lambda: safety.glob_files(pattern, r), pattern=pattern, root=r)
 
 
 def grep(pattern, path=None, glob=None, ignore_case=False, max_results=200, literal=False):
-    r = _cwd(path)
+    r = CFG.check_read(_cwd(path))
 
     def go():
         with safety.internal():
@@ -270,12 +271,16 @@ def grep(pattern, path=None, glob=None, ignore_case=False, max_results=200, lite
 
 
 def ls(path=None):
-    r = _cwd(path)
+    r = CFG.check_read(_cwd(path))
     return _audited('ls', r, lambda: safety.list_dir(r), path=r)
 
 
 def exists(path):
-    return os.path.exists(CFG.resolve(path, _CUR['cwd']))
+    try:
+        p = CFG.check_read(path, _CUR['cwd'])
+    except SafetyError:
+        return False
+    return os.path.exists(p)
 
 
 def result(value):
@@ -307,8 +312,42 @@ def _guard_path(p, what):
         raise SafetyError(f'{what} blocked: {p} is outside the allowed roots and session temp dir')
 
 
+def _system_read_prefixes():
+    prefs = {os.path.realpath(p) for p in (
+        sysconfig.get_path('stdlib'), sysconfig.get_path('purelib'),
+        sysconfig.get_path('platlib'), sys.prefix, sys.base_prefix,
+        '/usr/lib', '/usr/local/lib', '/lib', '/usr/share', '/etc/ssl', '/proc/self')
+        if p}
+    prefs.update(os.path.realpath(e) for e in sys.path if e)
+    return sorted(prefs)
+
+
+_SYSTEM_READ_PREFIXES = _system_read_prefixes()
+_SYSTEM_READ_FILES = {'/dev/null', '/dev/random', '/dev/urandom', '/dev/zero'}
+
+
+def _guard_read_path(p, what):
+    if isinstance(p, int) or p is None or CFG.allow_read_anywhere:
+        return
+    try:
+        p = os.fsdecode(p)
+    except TypeError:
+        return
+    real = os.path.realpath(CFG.resolve(p, _CUR['cwd']))
+    if CFG.is_allowed(real) or real in _SYSTEM_READ_FILES:
+        return
+    if any(real == pre or real.startswith(pre + os.sep) for pre in _SYSTEM_READ_PREFIXES):
+        return
+    raise SafetyError(f'{what} blocked: {p} is outside the allowed roots and system paths')
+
+
 def _hook(event, args):
     if safety.is_internal():
+        return
+    if event.startswith('ctypes.dlopen') or event == 'ctypes.dlsym':
+        raise SafetyError('ctypes native library loading is blocked in code mode; use sh() to run commands')
+    if event in ('os.listdir', 'os.scandir'):
+        _guard_read_path(args[0] if args else None, event)
         return
     if event == 'open':
         path, mode, flags = (list(args) + [None, None, None])[:3]
@@ -318,6 +357,8 @@ def _hook(event, args):
             writing = isinstance(flags, int) and bool(flags & _WRITE_FLAGS)
         if writing:
             _guard_path(path, f'open(mode={mode!r})')
+        else:
+            _guard_read_path(path, 'open(read)')
     elif event in _PATH_EVENTS:
         for i in _PATH_EVENTS[event]:
             if i < len(args):

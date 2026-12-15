@@ -32,7 +32,9 @@ def run_command(app, command, cwd=None, timeout=120, shell=DEFAULT_SHELL, env=No
     cwd = cfg.check_cwd(cwd)
     timeout = max(1, min(int(timeout or 120), app.args.max_timeout))
     t0 = time.perf_counter()
-    argv, tmp_script = build_argv(command, shell, cfg.log_dir)
+    argv, tmp_script = build_argv(command, shell, cfg.log_dir,
+                                  sandbox_roots=cfg.roots if getattr(app.args, 'sandbox_shell', False) else None,
+                                  sandbox_cwd=cwd)
     try:
         p = popen(argv, cwd=cwd, env=build_env(app.args.extra_path_list, env),
                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -120,7 +122,10 @@ class Job:
         if command is None:  # placeholder for orphaned jobs loaded from jobs.json
             self.proc = None
             return
-        argv, self._tmp_script = build_argv(command, shell, app.cfg.log_dir)
+        argv, self._tmp_script = build_argv(
+            command, shell, app.cfg.log_dir,
+            sandbox_roots=app.cfg.roots if getattr(app.args, 'sandbox_shell', False) else None,
+            sandbox_cwd=cwd)
         self._f = open(self.log_path, 'wb')
         try:
             self.proc = popen(argv, cwd=cwd, env=build_env(app.args.extra_path_list, env),

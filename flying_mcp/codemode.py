@@ -115,6 +115,8 @@ class Worker:
             'FLYING_BRIDGE_PORT': port, 'QSM_BRIDGE_PORT': port, 'FLYING_SESSION': name,
             'QSM_SESSION': name, 'FLYING_SESSION_TMP': self.tmp, 'QSM_SESSION_TMP': self.tmp,
             'FLYING_ROOTS': os.pathsep.join(cfg.roots), 'QSM_ROOTS': os.pathsep.join(cfg.roots),
+            'FLYING_ALLOW_READ_ANYWHERE': '1' if app.args.allow_read_anywhere else '0',
+            'QSM_ALLOW_READ_ANYWHERE': '1' if app.args.allow_read_anywhere else '0',
             'FLYING_DEFAULT_CWD': cfg.default_cwd, 'QSM_DEFAULT_CWD': cfg.default_cwd,
             'FLYING_LOG_DIR': cfg.log_dir, 'QSM_LOG_DIR': cfg.log_dir,
             'FLYING_AUDIT_LOG': cfg.audit_log, 'QSM_AUDIT_LOG': cfg.audit_log,

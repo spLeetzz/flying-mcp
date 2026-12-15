@@ -156,9 +156,22 @@ check('edit old/new aliases', r.get('ok'), r)
 r = tool('write_file', path=os.path.join(OUTSIDE_CWD, 'flying-should-not-write.txt'), text='x')
 check('write outside root blocked', r.get('ok') is False, r)
 
+outside_file = os.path.join(os.path.dirname(TMP), 'outside-secret.txt')
+with open(outside_file, 'w') as fh:
+    fh.write('secret\n')
+r = tool('read_file', path=outside_file)
+check('read outside root blocked', r.get('ok') is False and 'read blocked' in r['error'], r)
+r = tool('list_directory', path=OUTSIDE_CWD)
+check('list outside root blocked', r.get('ok') is False and 'read blocked' in r['error'], r)
+r = tool('search_files', pattern='secret', path=os.path.dirname(TMP))
+check('search outside root blocked', r.get('ok') is False and 'read blocked' in r['error'], r)
+os.remove(outside_file)
+
 r = tool('env_info')
 check('env_info generic', r['default_shell'] == ('powershell' if IS_WIN else 'bash')
-      and r['transport'] == 'stdio' and not r.get('http_auth_required'), r)
+      and r['transport'] == 'stdio' and not r.get('http_auth_required')
+      and r.get('allow_read_anywhere') is False and r.get('no_shell') is False
+      and r.get('sandbox_shell') is False, r)
 
 raw = rpc('tools/call', {'name': 'read_file', 'arguments': {'path': f}})
 check('structuredContent mirrors text', 'structuredContent' in raw and raw['structuredContent'] == json.loads(raw['content'][0]['text']), raw.get('structuredContent'))
@@ -175,6 +188,12 @@ r = code('while True: pass', timeout_s=3)
 check('code timeout resets', r['timed_out'] and code('print(1)')['session_reset'], r)
 r = code("import subprocess; subprocess.run('echo hi', shell=True)")
 check('code blocks subprocess', not r['ok'] and r['error']['type'] == 'SafetyError', r)
+outside_code = '/etc/hostname' if not IS_WIN else 'C:\\Windows\\win.ini'
+r = code(f"read('{outside_code}')")
+check('code read outside root blocked', not r['ok'] and r['error']['type'] == 'SafetyError'
+      and 'read blocked' in r['error']['message'], r)
+r = code("import ctypes; ctypes.CDLL('libc.so.6')")
+check('code ctypes dlopen blocked', not r['ok'] and r['error']['type'] == 'SafetyError', r)
 target = os.path.join(TMP, 'code.txt').replace('\\', '/')
 r = code(f"write('{target}', 'hello\\n'); str_replace('{target}', 'hello', 'bye'); print(read('{target}').strip())")
 check('code file helpers', r['ok'] and r['stdout'].strip() == 'bye', r)

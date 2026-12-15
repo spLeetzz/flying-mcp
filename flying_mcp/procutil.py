@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 IS_WIN = os.name == 'nt'
 DEFAULT_SHELL = 'powershell' if IS_WIN else 'bash'
@@ -173,7 +174,33 @@ _PS_POST = ("\n$__flying_ok=$?\n"
 import base64  # noqa: E402
 
 
-def build_argv(command, shell, log_dir):
+_SANDBOX_RO_ETC = ('/etc/ssl', '/etc/resolv.conf', '/etc/hosts', '/etc/passwd', '/etc/group',
+                   '/etc/nsswitch.conf', '/etc/ca-certificates', '/etc/localtime',
+                   '/etc/os-release', '/etc/gitconfig', '/etc/environment')
+
+
+def _bwrap_wrap(argv, roots, cwd):
+    '''Wrap a posix shell argv in bubblewrap: roots rw, system ro, home hidden.'''
+    exe = shutil.which('bwrap')
+    if not exe or IS_WIN:
+        raise ValueError('--sandbox-shell needs Linux with bubblewrap (bwrap) installed')
+    args = [exe, '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp']
+    for d in _SANDBOX_RO_ETC:
+        if Path(d).exists():
+            args += ['--ro-bind', d, d]
+    for d in ('/usr', '/bin', '/lib', '/lib64', '/sbin'):
+        p = Path(d)
+        if p.is_symlink():
+            args += ['--symlink', os.readlink(d), d]
+        elif p.exists():
+            args += ['--ro-bind', d, d]
+    for r in roots:
+        args += ['--bind', r, r]
+    args += ['--setenv', 'HOME', '/tmp', '--chdir', cwd or roots[0], '--']
+    return args + list(argv)
+
+
+def build_argv(command, shell, log_dir, sandbox_roots=None, sandbox_cwd=None):
     '''(argv, temp_script_path_or_None) for a shell command on this OS.'''
     shell = (shell or DEFAULT_SHELL).lower()
     if shell in ('powershell', 'pwsh'):
@@ -199,11 +226,13 @@ def build_argv(command, shell, log_dir):
     if shell == 'bash':
         if not BASH_EXE:
             raise ValueError('bash not found')
-        return [BASH_EXE, '-lc', command], None
+        argv = [BASH_EXE, '-lc', command]
+        return (_bwrap_wrap(argv, sandbox_roots, sandbox_cwd) if sandbox_roots else argv), None
     if shell == 'sh':
         if IS_WIN:
             raise ValueError('sh is only available on posix systems; use bash')
-        return ['/bin/sh', '-c', command], None
+        argv = ['/bin/sh', '-c', command]
+        return (_bwrap_wrap(argv, sandbox_roots, sandbox_cwd) if sandbox_roots else argv), None
     raise ValueError(f'unknown shell {shell!r} (use powershell, pwsh, cmd, bash or sh)')
 
 
@@ -235,10 +264,13 @@ _BRIDGE_TOKENS = ('FLYING_BRIDGE_TOKEN', 'QSM_BRIDGE_TOKEN')
 
 
 def build_env(extra_path_list, env=None):
-    '''Child environment: ours minus bridge tokens, plus non-interactive defaults.'''
-    e = dict(os.environ)
-    for t in _BRIDGE_TOKENS:
-        e.pop(t, None)
+    '''Child environment: ours minus Flying secrets, plus non-interactive defaults.
+
+    Inherited FLYING_*/QSM_* variables are stripped so shell children and
+    code-mode workers cannot read the server's auth token or OAuth secret
+    from their environment. Explicit per-call/worker overrides are applied
+    afterwards, so the worker still receives its own bridge variables.'''
+    e = {k: v for k, v in os.environ.items() if not k.startswith(('FLYING_', 'QSM_'))}
     e.update(CHILD_DEFAULTS)
     if extra_path_list:
         e['PATH'] = os.pathsep.join(list(extra_path_list) + [e.get('PATH', '')])

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "flying-mcp"
-version = "0.6.0"
+version = "0.7.0"
 description = "Fly your machine to any agent: MCP server for shell commands, background jobs, file reads/edits/search and Python code mode, over stdio or HTTP, on Windows, Linux and macOS."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -144,6 +144,12 @@ def main(argv=None):
     ap.add_argument('--oauth-client-id',
                     default=os.environ.get('FLYING_OAUTH_CLIENT_ID') or 'flying-mcp',
                     help='Static OAuth client id for connectors that ask for a client id/secret')
+    ap.add_argument('--files-only', '--no-shell', dest='no_shell', action='store_true',
+                    help='Files-only mode: no shell/job tools and no code mode')
+    ap.add_argument('--sandbox-shell', action='store_true',
+                    help='Linux: run shell commands under bubblewrap (roots writable, home hidden)')
+    ap.add_argument('--allow-read-anywhere', action='store_true',
+                    help='Allow file tools to read outside the roots (default: confined)')
     a = ap.parse_args(argv)
 
     roots = a.roots or [p for p in (os.environ.get('FLYING_ROOTS') or os.environ.get('QSM_ROOTS', '')).split(os.pathsep) if p]
@@ -165,6 +171,12 @@ def main(argv=None):
                    '--host', '127.0.0.1', '--port', str(a.port), '--auth-token', token]
     if not a.no_oauth:
         server_argv += ['--oauth', '--oauth-client-id', a.oauth_client_id]
+    if a.no_shell:
+        server_argv.append('--files-only')
+    if a.sandbox_shell:
+        server_argv.append('--sandbox-shell')
+    if a.allow_read_anywhere:
+        server_argv.append('--allow-read-anywhere')
     for r in roots:
         server_argv += ['--root', r]
     if a.default_cwd:
@@ -215,6 +227,19 @@ def main(argv=None):
                       file=sys.stderr)
                 return 1
             url = found + '/mcp'
+            # Registration is fast; trycloudflare DNS publication is not.
+            # Wait until the public healthcheck actually answers so the
+            # banner below means "usable now", not just "registered".
+            print('[flying-mcp-public] tunnel registered; waiting for public DNS/healthz ...',
+                  file=sys.stderr)
+            deadline = time.time() + 180
+            while time.time() < deadline and server.poll() is None and tunnel.poll() is None:
+                try:
+                    with urllib.request.urlopen(found + '/healthz', timeout=10) as r:
+                        if r.status == 200:
+                            break
+                except Exception:  # noqa: BLE001
+                    time.sleep(5)
 
         snippet = {'mcpServers': {'flying-mcp': {
             'type': 'http', 'url': url, 'headers': {'Authorization': f'Bearer {token}'}}}}

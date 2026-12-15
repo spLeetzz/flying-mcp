@@ -59,7 +59,7 @@ def t_read_file(app, path, offset=None, start_line=None, limit=None, line_number
     start = int(_get(offset, start_line, default=1) or 1)
     if limit is not None and int(limit) <= 0:
         raise ValueError('limit must be a positive integer')
-    p = app.cfg.resolve(path)
+    p = app.cfg.check_read(path)
     if os.path.isdir(p):
         entries = safety.list_dir(p)
         page = entries[start - 1:start - 1 + int(limit)] if limit else entries[start - 1:]
@@ -85,7 +85,7 @@ def t_list_directory(app, path=None, offset=None, limit=None):
     start = int(offset or 1)
     if limit is not None and int(limit) <= 0:
         raise ValueError('limit must be a positive integer')
-    p = app.cfg.resolve(path) if path else app.cfg.default_cwd
+    p = app.cfg.check_read(path) if path else app.cfg.default_cwd
     if not os.path.exists(p):
         raise FileNotFoundError(f'path not found: {p}.{safety.missing_hint(p)}')
     if not os.path.isdir(p):
@@ -151,7 +151,7 @@ def t_edit_file(app, path, oldString=None, newString=None, old=None, new=None, o
 
 def t_search_files(app, pattern=None, glob=None, include=None, path=None, ignore_case=False,
                    caseSensitive=None, max_results=200, limit=None, literal=False):
-    root = app.cfg.resolve(path) if path else app.cfg.default_cwd
+    root = app.cfg.check_read(path) if path else app.cfg.default_cwd
     glob_v = _get(glob, include)
     if caseSensitive is not None:
         ignore_case = not bool(caseSensitive)
@@ -219,6 +219,9 @@ def t_env_info(app):
             'transport': app.args.transport,
             'http_auth_required': bool(app.args.auth_token),
             'default_shell': DEFAULT_SHELL,
+            'allow_read_anywhere': app.cfg.allow_read_anywhere,
+            'no_shell': bool(getattr(app.args, 'no_shell', False)),
+            'sandbox_shell': bool(getattr(app.args, 'sandbox_shell', False)),
             'roots': app.cfg.roots, 'default_cwd': app.cfg.default_cwd,
             'log_dir': app.cfg.log_dir, 'audit_log': app.cfg.audit_log,
             'max_timeout_s': app.args.max_timeout, 'max_output_chars': app.cfg.max_output,
@@ -364,7 +367,9 @@ TOOLS = {
         'The job\'s output log remains readable afterwards.',
         S(['job_id'], job_id=P(STR, 'Job id returned by start_job'))),
     'read_file': (t_read_file,
-        'Read a file or directory. For files: returns text (BOM and line endings handled), '
+        'Read a file or directory inside the allowed roots (reads outside the roots are blocked '
+        'unless the operator enabled --allow-read-anywhere). For files: returns text (BOM and '
+        'line endings handled), '
         'optionally a line window via offset/limit, and total_lines. With line_numbers=true each '
         'line is prefixed with its number as six-width spaces + number + tab (for reference only — '
         'never include that prefix in edit_file oldString). For directories: returns a paged '
@@ -438,7 +443,8 @@ TOOLS = {
         'otherwise a pure-Python search) and/or list files by glob. Skips .git, node_modules, '
         'dist, .venv. With pattern: returns matches {path, line, text} (line previews capped). '
         'With glob only: returns matching file paths. truncated=true means more results exist '
-        'than the limit — narrow with path/include/pattern instead of raising the limit blindly.',
+        'than the limit — narrow with path/include/pattern instead of raising the limit blindly. '
+        'The search root must be inside the allowed roots unless --allow-read-anywhere is set.',
         S(pattern=P(STR, 'Regular expression to search file contents for (or exact text when '
                          'literal is true)'),
           glob=P(STR, 'Glob pattern matched against file paths (e.g. "**/*.ts", "src/**/*.tsx")'),
@@ -554,8 +560,14 @@ META = {
 }
 
 
+SHELL_TOOLS = {'run_command', 'start_job', 'job_status', 'wait_job', 'read_job_output',
+               'list_jobs', 'stop_job'}
+
+
 def active_tools(app):
     names = list(TOOLS)
+    if getattr(app.args, 'no_shell', False):
+        names = [n for n in names if n not in SHELL_TOOLS]
     if app.sessions is None:
         return [n for n in names if n not in CODE_TOOLS]
     if app.args.code_mode_only:

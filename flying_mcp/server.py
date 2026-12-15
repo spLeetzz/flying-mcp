@@ -11,6 +11,7 @@ import argparse
 import atexit
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -94,6 +95,19 @@ def parse_args(argv=None):
                     default=_env_flag('FLYING_STRUCTURED_CONTENT', 'QSM_STRUCTURED_CONTENT'))
     ap.add_argument('--allow-broad-root', action='store_true',
                     default=_env_flag('FLYING_ALLOW_BROAD_ROOT', 'QSM_ALLOW_BROAD_ROOT'))
+    ap.add_argument('--allow-read-anywhere', action='store_true',
+                    default=_env_flag('FLYING_ALLOW_READ_ANYWHERE', 'QSM_ALLOW_READ_ANYWHERE'),
+                    help='Allow file tools and code-mode helpers to read outside the allowed '
+                         'roots (default: reads are confined to the roots)')
+    ap.add_argument('--no-shell', '--files-only', dest='no_shell', action='store_true',
+                    default=_env_flag('FLYING_NO_SHELL', 'FLYING_FILES_ONLY',
+                                      'QSM_NO_SHELL', 'QSM_FILES_ONLY'),
+                    help='Files-only mode: expose no shell/job tools and disable code mode '
+                         '(execute_code is itself shell-equivalent)')
+    ap.add_argument('--sandbox-shell', action='store_true',
+                    default=_env_flag('FLYING_SANDBOX_SHELL', 'QSM_SANDBOX_SHELL'),
+                    help='Linux only: run shell commands (and code-mode sh()) under bubblewrap '
+                         'with only the allowed roots writable and the home directory hidden')
     ap.add_argument('--transport', choices=('stdio', 'streamable-http'),
                     default=_env_first('FLYING_TRANSPORT', 'QSM_TRANSPORT', default='stdio'),
                     help='stdio (default, local MCP clients) or streamable-http '
@@ -129,14 +143,21 @@ def parse_args(argv=None):
     a.oauth_scopes_list = [s for s in re.split(r'[\s,]+', a.oauth_scopes or '') if s] or ['mcp:tools']
     a.extra_path_list = [p.strip() for p in (a.extra_path or '').split(os.pathsep) if p.strip()]
     a.code_timeout = min(a.code_timeout, a.max_timeout)
+    if a.no_shell:
+        a.no_code_mode = True  # execute_code's sh() helper is shell-equivalent
     return a
 
 
 def create_app(argv=None):
     args = parse_args(argv)
+    if args.sandbox_shell and (IS_WIN or shutil.which('bwrap') is None):
+        print(f'{SERVER_NAME}: --sandbox-shell needs Linux with bubblewrap (bwrap) installed',
+              file=sys.stderr)
+        sys.exit(2)
     try:
         cfg = safety.Config(roots=args.roots, default_cwd=args.default_cwd,
-                            max_output=args.max_output, allow_broad_root=args.allow_broad_root)
+                            max_output=args.max_output, allow_broad_root=args.allow_broad_root,
+                            allow_read_anywhere=args.allow_read_anywhere)
     except safety.SafetyError as e:
         print(f'{SERVER_NAME}: {e}', file=sys.stderr)
         sys.stderr.flush()
